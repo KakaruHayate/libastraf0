@@ -30,12 +30,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.args }}
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF ${{ matrix.args }}
       - name: Build
         run: cmake --build build --config Release --parallel 4
       - name: Test both models and thread counts
         run: ctest --test-dir build -C Release --output-on-failure
-      - name: Test installation, benchmark and package
+      - name: Benchmark and test the standalone CLI archive
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/package.py build
       - uses: actions/upload-artifact@v7
         with:

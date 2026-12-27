@@ -70,13 +70,17 @@ def reference(model, x):
     return y, torch.where(conf > 0.06, hz, 0.), conf
 
 
-def median_ms(fn, runs):
+def median_ms(fn, runs, sync=None):
     for _ in range(3):
         fn()
     times = []
     for _ in range(runs):
+        if sync:
+            sync()
         start = time.perf_counter_ns()
         fn()
+        if sync:
+            sync()
         times.append((time.perf_counter_ns() - start) / 1e6)
     return np.median(times)
 
@@ -92,7 +96,14 @@ def quantized_reference(model):
     return q
 
 
-def compare(model, native, x, runs, q_model):
+def check_outputs(raw, hz, conf, ref, ref_hz, ref_conf):
+    np.testing.assert_allclose(raw, ref, atol=0.001, rtol=1e-5)
+    np.testing.assert_allclose(conf, ref_conf, atol=0.0001)
+    np.testing.assert_array_equal(hz > 0, ref_hz > 0)
+    np.testing.assert_allclose(hz, ref_hz, rtol=2.8e-5, atol=0)
+
+
+def compare(model, native, x, runs, q_model, cuda_model):
     # Both paths take a single complete Mel matrix. Compare chunk boundaries
     # to an independent full PyTorch forward, including every raw pitch logit.
     tx = torch.from_numpy(x.T.copy())[None]
@@ -116,15 +127,22 @@ def compare(model, native, x, runs, q_model):
           f"  V/UV flips={vuv}  voiced={len(cents)}  cents p50/p95/max={med:.4g}/{p95:.4g}/{cents.max(initial=0):.4g}")
     if native.q8:
         ref, ref_hz, ref_conf = (y[0].numpy() for y in reference(q_model, tx))
-    np.testing.assert_allclose(raw, ref, atol=0.001, rtol=1e-5)
-    np.testing.assert_allclose(conf, ref_conf, atol=0.0001)
-    np.testing.assert_array_equal(hz > 0, ref_hz > 0)
-    np.testing.assert_allclose(hz, ref_hz, rtol=2.8e-5, atol=0)
+    check_outputs(raw, hz, conf, ref, ref_hz, ref_conf)
+    if cuda_model is not None and not native.q8:
+        # The benchmark starts with Mel and ends with decoded tracks on device.
+        gpu_x = tx.cuda()
+        gpu = [y[0].cpu().numpy() for y in reference(cuda_model, gpu_x)]
+        check_outputs(*gpu, ref, ref_hz, ref_conf)
     if runs:
-        for label, fn in (("PyTorch", lambda: reference(model, tx)),
-                          ("native", lambda: native.predict(x, hz, conf))):
-            ms = median_ms(fn, runs)
-            print(f"  {label:7} median {ms:.3f} ms  {10 * len(x) / ms:.1f}x real time")
+        def report(label, fn, sync=None):
+            ms = median_ms(fn, runs, sync)
+            print(f"  {label:18} median {ms:.3f} ms  {10 * len(x) / ms:.1f}x real time")
+
+        report("native CPU Q8" if native.q8 else "native CPU FP32", lambda: native.predict(x, hz, conf))
+        if not native.q8:
+            report("PyTorch CPU FP32", lambda: reference(model, tx))
+            if cuda_model is not None:
+                report("PyTorch CUDA FP32", lambda: reference(cuda_model, gpu_x), torch.cuda.synchronize)
 
 
 @torch.inference_mode()
@@ -134,10 +152,16 @@ def main():
     parser.add_argument("--upstream", type=Path, default=Path(".reference/AstraF0"))
     parser.add_argument("--models", type=Path, nargs="+",
                         default=[Path("models/astraf0.onnx"), Path("models/astraf0-q8.onnx")])
-    parser.add_argument("--threads", type=int, default=1, choices=range(1, 25))
+    parser.add_argument("--threads", type=int, default=1, choices=range(1, 25),
+                        help="threads for both native and PyTorch CPU inference")
+    parser.add_argument("--cuda", action="store_true", help="also check and time upstream FP32 on CUDA")
     parser.add_argument("--mel", type=Path, help="also evaluate a raw [T,128] float32 file")
     parser.add_argument("--runs", type=int, default=7, help="timed repeats, 0 disables timing")
     args = parser.parse_args()
+    if args.runs < 0:
+        parser.error("--runs must be non-negative")
+    if args.cuda and not torch.cuda.is_available():
+        parser.error("--cuda requires a CUDA-enabled PyTorch installation and a GPU")
     sys.path.insert(0, str(args.upstream.resolve()))
     from astraf0 import AstraF0
 
@@ -148,17 +172,25 @@ def main():
     small = [rng.uniform(-11, 1, (n, 128)).astype(np.float32) for n in (1, 2, 3, 4, 5, 31, 120, 121)]
     small.append(np.full((80, 128), -10, np.float32))
     long = fixture(model, 3205)
-    print(f"torch {torch.__version__}, ORT {ort.__version__} (1 thread), native {args.threads} threads, {args.runs} repeats")
+    torch.set_num_threads(args.threads)
+    print(f"torch {torch.__version__}, ORT {ort.__version__} (1 thread), "
+          f"native and PyTorch CPU {args.threads} threads, {args.runs} repeats")
+    cuda_model = None
+    if args.cuda:
+        torch.backends.cuda.matmul.fp32_precision = "ieee"
+        torch.backends.cudnn.conv.fp32_precision = "ieee"
+        cuda_model = copy.deepcopy(model).cuda()
+        print(f"CUDA {torch.version.cuda}, {torch.cuda.get_device_name()}, FP32, transfers excluded")
     for path in args.models:
         native = Native(args.library, path, args.threads)
         try:
             for x in small:
-                compare(model, native, x, 0, q_model)
-            compare(model, native, long[:1600], args.runs, q_model)
-            compare(model, native, long, 0, q_model)
+                compare(model, native, x, 0, q_model, cuda_model)
+            compare(model, native, long[:1600], args.runs, q_model, cuda_model)
+            compare(model, native, long, 0, q_model, cuda_model)
             if args.mel:
                 x = np.fromfile(args.mel, "<f4").reshape(-1, 128)
-                compare(model, native, x, args.runs, q_model)
+                compare(model, native, x, args.runs, q_model, cuda_model)
         finally:
             native.close()
 
