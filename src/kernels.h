@@ -14,6 +14,10 @@ constexpr int head_width = (ASTRAF0_PITCH_BINS + tile - 1) / tile * tile;
 
 using Floats = std::vector<float>;
 
+struct Norm {
+    Floats gain, bias;
+};
+
 struct Dense {
     int inputs, outputs;
     Floats bias, weights, scales;
@@ -32,6 +36,9 @@ struct Kernels {
     void (*stem)(const Conv &, const float *, float *, int frames, int first, int end);
     void (*depthwise)(const Conv &, const float *, float *, int frames, int first, int end);
     void (*swiglu)(const float *, float *, int frames);
+    void (*layer_norm)(const Norm &, float *, int frames);
+    void (*rms_norm)(const Floats &, const float *, float *, int frames);
+    int (*peak_bin)(const float *);
 };
 
 const Kernels &kernels();

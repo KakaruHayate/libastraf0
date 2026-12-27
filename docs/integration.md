@@ -1,10 +1,12 @@
-# 集成 libastraf0
+# Integrating libastraf0
 
-libastraf0 提供 [C ABI](../include/astraf0.h)，可从 C、C++ 或支持外部函数调用的语言使用。应用需要链接原生库，并在运行时提供一份配套的 ONNX 模型。只需命令行工具时，请参阅 [CLI 用法](../README.md#快速开始)。
+[简体中文](integration.zh-CN.md) · [Build guide](build.md) · [CLI quick start](../README.md#quick-start)
 
-## 在 CMake 项目中链接
+Link libastraf0 and supply one compatible ONNX model at runtime. The [C ABI](../include/astraf0.h) works from C, C++ and languages with a foreign function interface.
 
-在 `pitch-app/` 目录中创建 `CMakeLists.txt` 和下文的 [main.c](#最小-c-程序)。两种接入方式共用同一个目标 `astraf0::astraf0`。启用 C++ 编译器可让 CMake 在静态链接时自动引入 C++ 运行库。
+## Link with CMake
+
+Create `CMakeLists.txt` and [main.c](#minimal-c-program) in a `pitch-app/` directory. Both approaches below use `astraf0::astraf0`. Enable C++ in CMake so it can link the C++ runtime when consuming the static library from C.
 
 ```cmake
 cmake_minimum_required(VERSION 3.16)
@@ -23,32 +25,32 @@ add_executable(pitch main.c)
 target_link_libraries(pitch PRIVATE astraf0::astraf0)
 ```
 
-### 直接使用源码
+### Build from source
 
-在 `pitch-app` 中运行以下命令。也可以将 `ASTRAF0_SOURCE_DIR` 指向已有的源码目录。示例在应用中静态链接 libastraf0，已有大型项目可将上面的变量设置放在专门的子目录，限制作用范围。
+Run these commands in `pitch-app/`, or point `ASTRAF0_SOURCE_DIR` to an existing checkout. This example links libastraf0 statically. In a larger project, use a dedicated subdirectory to scope the build options.
 
 ```sh
-git clone --branch v0.1.0 --depth 1 https://github.com/KakaruHayate/libastraf0.git vendor/libastraf0
+git clone --depth 1 https://github.com/KakaruHayate/libastraf0.git vendor/libastraf0
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DASTRAF0_SOURCE_DIR=vendor/libastraf0
 cmake --build build --config Release --parallel
 ```
 
-模型可从 `vendor/libastraf0/models/` 复制到应用的资源目录。`EXCLUDE_FROM_ALL` 会让应用自行管理模型的安装。
+Copy a model from `vendor/libastraf0/models/` into the application’s resources. The application handles model installation when using `EXCLUDE_FROM_ALL`.
 
-### 使用已安装的库
+### Use an installed library
 
-先按照[构建指南](build.md)安装 libastraf0，然后在 `pitch-app` 中执行以下命令。将 `/path/to/prefix` 替换为安装前缀的绝对路径，例如 `C:/libs/astraf0`。更换链接方式时请使用新的构建目录。
+[Install libastraf0](build.md#install-the-library) first. In `pitch-app/`, replace `/path/to/prefix` with the absolute installation prefix, such as `C:/libs/astraf0`. Use a fresh build directory when switching between the two approaches.
 
 ```sh
 cmake -S . -B build-installed -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/prefix
 cmake --build build-installed --config Release --parallel
 ```
 
-安装前缀下的 `share/astraf0/models/` 包含模型和许可。动态链接时，Windows 需要把 `bin/astraf0.dll` 部署到应用旁，Linux 和 macOS 需确保动态加载器能找到对应的 `libastraf0.so` 或 `libastraf0.dylib`。MSVC 静态库和应用应使用相同的运行库配置，例如两者都使用默认设置，或 Release 均指定 `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`。
+Find the models and their license in `share/astraf0/models/` under the prefix. For a shared build on Windows, place `bin/astraf0.dll` next to the application. On Linux and macOS, ensure the loader can find `libastraf0.so` or `libastraf0.dylib`. With MSVC, match the runtime settings of the static library and the application. Use defaults for both or set `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` for both Release builds.
 
-## 最小 C 程序
+## Minimal C program
 
-将下面的代码保存为 `main.c`。示例创建 97 帧合成 Mel 并输出中间帧的 F0 和置信度。实际项目可以直接传入自己的特征数组。
+Save this as `main.c`. It creates 97 synthetic Mel frames and prints the pitch and confidence of the center frame. Replace the test pattern with your own features for production use.
 
 ```c
 #include <astraf0.h>
@@ -86,32 +88,33 @@ int main(int argc, char **argv) {
 }
 ```
 
-使用源码接入时，在应用目录执行 `./build/pitch vendor/libastraf0/models/astraf0.onnx`。Visual Studio 的可执行文件为 `.\build\Release\pitch.exe`。使用已安装的库时，替换为 `build-installed` 下的程序和安装前缀下的模型路径。FP32 的参考输出约为 `223.843 Hz, confidence 0.8606`。
+For the source build run `./build/pitch vendor/libastraf0/models/astraf0.onnx` from the application directory. Visual Studio places the executable at `.\build\Release\pitch.exe`. For an installed library, use the executable under `build-installed` and the installed model path. The expected FP32 output is approximately `223.843 Hz, confidence 0.8606`.
 
-## 输入和输出
+## Input and output
 
-`astraf0_predict` 接收一条完整序列。`frames` 为正数，`mel[t * 128 + m]` 是第 `t` 帧第 `m` 个频带的值。输入为有限、连续的 `float32` 自然对数 Mel。参考上游前端的计算参数如下。
+Pass one nonempty sequence of finite, contiguous float32 values to `astraf0_predict`. Each value `mel[t * 128 + m]` is the natural-log Mel energy at frame `t` and band `m`. Use the upstream feature settings below.
 
-| 步骤 | 参数 |
+| Step | Settings |
 | --- | --- |
-| 音频 | 16 kHz 单声道，帧移 160 个样本（10 ms） |
-| STFT | 1024 点 FFT，1024 点周期 Hann 窗，中心对齐，反射填充 |
-| 幅度谱 | `sqrt(real² + imag² + 1e-6)` |
-| Mel 滤组 | 20–8000 Hz，128 个频带，Slaney 频率标度和归一化 |
-| 取对数 | `ln(max(mel, 1e-5))` |
+| Audio | 16 kHz mono, 160 samples per hop (10 ms) |
+| STFT | 1,024-point FFT and periodic Hann window, centered frames, reflection padding |
+| Magnitude | `sqrt(real² + imag² + 1e-6)` |
+| Mel filters | 128 bands from 20 to 8,000 Hz, Slaney scale and normalization |
+| Compression | `ln(max(mel, 1e-5))` |
 
-库的输入从 Mel 开始。重采样、特征提取和依赖波形的周期修正由上层处理。上游 `MelFrontend` 输出为 `[1,128,T]` 时，可用以下代码生成 [CLI](../examples/cli.cpp) 可读的文件。
+Handle resampling, feature extraction and any waveform-based period refinement in the application. To convert an upstream `MelFrontend` tensor of shape `[1,128,T]` to a [CLI](../examples/cli.cpp) input file, use the following code.
 
 ```python
 frames = mel[0].transpose(0, 1).detach().cpu().float().contiguous()
 frames.numpy().astype("<f4").tofile("mel.f32")
 ```
 
-调用者为 `hz` 和 `confidence` 各分配 `frames` 个 `float`，无需置信度时可将 `confidence` 设为 `NULL`。所有缓冲区必须互不重叠。阈值取值为 `[0, 1]`，默认 `0.06`。当置信度小于或等于阈值时，`hz` 为零，置信度保留原值。自定义解码可调用 `astraf0_logits`，其输出缓冲区需要 `frames × ASTRAF0_PITCH_BINS` 个 `float`，按帧存储 360 维 sigmoid 之前的值。
+Provide separate buffers of `frames` floats for `hz` and `confidence`. You can pass `NULL` for `confidence`. All buffers must be disjoint. Thresholds range from 0 to 1 and default to 0.06. At or below the threshold the returned frequency is zero and the original confidence is preserved. For a custom decoder, `astraf0_logits` writes `frames × ASTRAF0_PITCH_BINS` floats, one row of 360 pre-sigmoid values per frame.
 
-## 模型与线程生命周期
+## Model and thread lifetime
 
-- `astraf0_load` 按文件路径读取模型。相对路径从进程工作目录解析，部署时建议从应用资源目录构造绝对路径。嵌入资源可传给 `astraf0_load_memory`，调用返回后即可释放原始字节。模型必须保持本项目导出时的序列化格式和校验值。
-- 在初始化阶段加载模型并设置线程数，重复使用句柄可复用工作区和线程池。`astraf0_set_threads` 接受 1–24 个线程，包含调用线程，默认 1。设置失败时保留原配置。`astraf0_backend()` 返回当前 CPU 内核名称。
-- 每个句柄一次只能进行一个操作。并发任务应各自创建句柄，并按总 CPU 预算配置线程数。长序列内部按 1600 帧分块，两侧各保留最多 296 帧上下文，直接传入完整序列可避免手动分段造成的边界误差。
-- 每次调用后检查 `astraf0_status`。`ASTRAF0_IO_ERROR` 表示文件访问失败，`ASTRAF0_INVALID_MODEL` 表示模型损坏或不兼容，`ASTRAF0_INVALID_ARGUMENT` 时应检查指针、帧数、数值和参数范围。用 `astraf0_status_string` 获取错误说明。只在成功时读取输出，所有调用结束后执行 `astraf0_free`，传入 `NULL` 也安全。
+- `astraf0_load` resolves relative paths from the working directory. Prefer an absolute path to an application resource. For embedded models, call `astraf0_load_memory` and release the source bytes after the call returns. Preserve the original serialized ONNX file and checksum.
+- Load once, set the thread count and reuse the handle to retain its workspace and workers. `astraf0_set_threads` accepts 1–24 threads including the caller and defaults to one. A failed change preserves the old setting. `astraf0_backend()` reports the selected CPU kernels.
+- Use only one operation per handle at a time. Use separate handles for concurrent calls and divide the CPU budget among them.
+- Pass the full sequence to preserve context. This source version processes up to 4,800 frames per block, with up to 296 extra frames on each side. The workspace grows with the input and thread configuration and stays allocated for reuse. A fresh handle needs at most 4.23 MiB for 1,600 frames and about 13.12 MiB for long sequences, excluding weights, thread stacks and caller buffers.
+- Check `astraf0_status` after every call. `ASTRAF0_IO_ERROR` indicates a file access error, `ASTRAF0_INVALID_MODEL` a damaged or incompatible model, and `ASTRAF0_INVALID_ARGUMENT` an invalid pointer, length, value or setting. Use `astraf0_status_string` for a description. Read output only on success and call `astraf0_free` when finished. Freeing `NULL` is safe.

@@ -1,16 +1,16 @@
 # libastraf0
 
-libastraf0 是 [AstraF0](https://github.com/KdaiP/AstraF0) 的 C++17 CPU 推理库。它从 128 维对数 Mel 频谱估计逐帧基频（F0）和置信度，提供命令行工具和 C 接口。推理无需 Python、PyTorch 或 ONNX Runtime。
+[简体中文](README.zh-CN.md) · [Download CLI](https://github.com/KakaruHayate/libastraf0/releases/latest) · [Build](docs/build.md) · [Integrate](docs/integration.md) · [C API](include/astraf0.h)
 
-[下载 CLI](https://github.com/KakaruHayate/libastraf0/releases/latest) · [从源码构建](docs/build.md) · [集成到项目](docs/integration.md) · [C 接口](include/astraf0.h)
+libastraf0 is a C++17 CPU inference library for [AstraF0](https://github.com/KdaiP/AstraF0). It estimates fundamental frequency (F0) and confidence every 10 ms from a 128-band log-Mel spectrogram. Use the standalone CLI or link the library through its C API. Neither requires Python, PyTorch or ONNX Runtime.
 
-## 快速开始
+## Quick start
 
-1. 在 [Releases](https://github.com/KakaruHayate/libastraf0/releases/latest) 选择 Linux、macOS 或 Windows 对应的 x64 或 ARM64 包。解压后只有 `astraf0_cli` 或 `astraf0_cli.exe`。
-2. 下载 [FP32 模型](https://raw.githubusercontent.com/KakaruHayate/libastraf0/v0.1.0/models/astraf0.onnx) 或体积更小的 [Q8 模型](https://raw.githubusercontent.com/KakaruHayate/libastraf0/v0.1.0/models/astraf0-q8.onnx)。两者都使用 FP32 输入和输出。Q8 对部分权重量化，可能改变音高和清浊判定。
-3. 将模型和 `mel.f32` 放在 CLI 旁。输入为无文件头、按帧连续排列的小端 `float32[T,128]`，每帧 512 字节。已有音频时，先按[特征规格](docs/integration.md#输入和输出)提取自然对数 Mel。
+1. Download the [release archive](https://github.com/KakaruHayate/libastraf0/releases/latest) for Linux, macOS or Windows on x64 or ARM64. Each archive contains only `astraf0_cli` or `astraf0_cli.exe`.
+2. Download a model separately. Start with [FP32](https://raw.githubusercontent.com/KakaruHayate/libastraf0/v0.1.1/models/astraf0.onnx) or use [Q8](https://raw.githubusercontent.com/KakaruHayate/libastraf0/v0.1.1/models/astraf0-q8.onnx) for a smaller file. Q8 quantizes selected weights and may change pitch or voicing decisions. Both use FP32 inputs and outputs.
+3. Place the model and `mel.f32` next to the executable. The input is a headerless, little-endian `float32[T,128]` array in frame-major order, 512 bytes per frame. For waveform input, [extract natural-log Mel features](docs/integration.md#input-and-output) first.
 
-Linux 和 macOS
+Linux and macOS
 
 ```sh
 ./astraf0_cli astraf0.onnx mel.f32 0.06 4 > pitch.csv
@@ -22,19 +22,21 @@ Windows PowerShell
 .\astraf0_cli.exe astraf0.onnx mel.f32 0.06 4 > pitch.csv
 ```
 
-使用 Q8 时将文件名换为 `astraf0-q8.onnx`。最后两个参数分别为置信度阈值和线程数（1–24），省略时使用 `0.06` 和 `1`。输出 CSV 包含 `time_s,f0_hz,confidence` 三列，每帧间隔 10 ms。置信度不超过阈值时，F0 记为 0。
+For Q8, substitute `astraf0-q8.onnx`. The optional arguments set the confidence threshold (default `0.06`) and thread count (1–24, default `1`). The CSV columns are `time_s,f0_hz,confidence`. Frames at or below the confidence threshold have an F0 of zero.
 
-## 与 PyTorch 的性能对比
+## Performance compared with PyTorch
 
-同一份 1600 帧 Mel（约 16 秒音频）从输入到完成 F0 解码的中位耗时，单位为毫秒，越低越好。
+Median latency in milliseconds for this source build and PyTorch on the same 1,600 Mel frames (about 16 seconds of synthetic audio), including F0 decoding. Lower is better.
 
-| CPU 线程数 | libastraf0 CPU | PyTorch CPU | PyTorch CUDA |
+| CPU threads | libastraf0 CPU | PyTorch CPU | PyTorch CUDA |
 | ---: | ---: | ---: | ---: |
-| 1 | 61.61 | 162.68 | 16.74 |
-| 12 | 11.74 | 42.91 | 18.90 |
+| 1 | 51.36 | 158.30 | 15.87 |
+| 12 | 7.74 | 41.16 | 17.04 |
 
-测试使用 Xeon E5-2675 v3、GeForce RTX 2070 和 PyTorch 2.12.1。各组均使用 FP32，预热 3 次、计时 11 次。线程数为主机端设置，CUDA 在每次计时前后同步。耗时不含模型加载、Mel 提取或主机与显存间的数据传输。[复现对照测试](docs/build.md#复现-pytorch-对照)
+Measured on a Xeon E5-2675 v3 and GeForce RTX 2070 with PyTorch 2.12.1. Each FP32 configuration used three warmups and 11 timed runs. Thread counts refer to the host. CUDA synchronized before and after each run. Timing excludes model loading, feature extraction and host–device transfers. [Reproduce the comparison](docs/build.md#pytorch-comparison)
 
-## 许可
+In a separate [native benchmark](docs/build.md#compare-two-native-builds) with synthetic Mel input, the source build reduced median latency by 14.9–44.9% compared with v0.1.0 across 24 configurations. Both MSVC x64 Release builds ran FP32 and Q8 at 100, 1,600 and 3,205 frames with 1, 4, 12 and 24 threads. Each configuration used three alternating rounds of 15 timed calls per build.
 
-原生代码采用 [MPL-2.0](LICENSE)。模型由 [AstraF0 权重](https://github.com/KdaiP/AstraF0/tree/f1b4d62dc9e71cae825133b83aad1dfa58d81478) 转换，采用 [MIT 许可](models/LICENSE)。
+## License
+
+The native code is licensed under [MPL-2.0](LICENSE). The models were converted from [AstraF0 weights](https://github.com/KdaiP/AstraF0/tree/f1b4d62dc9e71cae825133b83aad1dfa58d81478) under the [MIT license](models/LICENSE).

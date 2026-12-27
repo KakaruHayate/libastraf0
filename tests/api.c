@@ -14,13 +14,14 @@ enum { n = 97 };
 static float mel[n * ASTRAF0_MEL_BINS], logits[n * ASTRAF0_PITCH_BINS];
 static float hz[n], score[n];
 
-/* The last 331 frames independently contain all context for the seam.
- * The crop begins on a multiple of four to keep pooling in phase. */
+/* Compare both edges of a full interior block with single-block crops.
+ * Leave more than 296 context frames on both sides of each checked row.
+ * Keep the crop origins aligned to the four-frame pooling grid. */
 static int check_seam(astraf0_model *model) {
-    enum { length = 1611, offset = 1280 };
+    enum { block = 4800, margin = 320, length = 2 * block + margin + 3 };
     static float input[length * ASTRAF0_MEL_BINS];
-    static float all[length], crop[length - offset], a[length], b[length - offset];
-    int t, i;
+    static float all[length], crop[2 * margin], a[length], b[2 * margin];
+    int t, i, seam;
     for (t = 0; t < length; ++t)
         for (i = 0; i < ASTRAF0_MEL_BINS; ++i)
             input[t * ASTRAF0_MEL_BINS + i] = mel[i] + ((t * 3 + i) % 17) * .08f;
@@ -31,11 +32,14 @@ static int check_seam(astraf0_model *model) {
         CHECK(astraf0_predict(model, input, length, .06f, hz4, score4) == ASTRAF0_OK);
         CHECK(!memcmp(all, hz4, sizeof(all)) && !memcmp(a, score4, sizeof(a)));
     }
-    CHECK(astraf0_predict(model, input + offset * ASTRAF0_MEL_BINS,
-                          length - offset, .06f, crop, b) == ASTRAF0_OK);
-    for (t = 1596; t < length; ++t) {
-        CHECK(all[t] > 0.f && fabs(all[t] - crop[t - offset]) < .005);
-        CHECK(fabs(a[t] - b[t - offset]) < .0001);
+    for (seam = block; seam <= 2 * block; seam += block) {
+        int offset = seam - margin;
+        CHECK(astraf0_predict(model, input + offset * ASTRAF0_MEL_BINS,
+                              2 * margin, .06f, crop, b) == ASTRAF0_OK);
+        for (t = seam - 16; t < seam + 16; ++t) {
+            CHECK(all[t] > 0.f && fabs(all[t] - crop[t - offset]) < .005);
+            CHECK(fabs(a[t] - b[t - offset]) < .0001);
+        }
     }
     return 0;
 }
@@ -110,6 +114,22 @@ int main(int argc, char **argv) {
             CHECK(!memcmp(logits, parallel, sizeof(logits)));
             CHECK(astraf0_predict(copy, mel, n, .06f, f, s) == ASTRAF0_OK);
             CHECK(!memcmp(hz, f, sizeof(hz)) && !memcmp(score, s, sizeof(score)));
+        }
+    }
+    /* Reuse the same workers across small, uneven and shrinking batches.
+     * Exercise the pooling tail, convolution edges and parallel decoder. */
+    {
+        const int sizes[] = {97, 23, 24, 25, 5, 31, 32, 33, 47, 48, 49, 1, 96};
+        static float serial[n], parallel[n], conf[n];
+        int pass;
+        CHECK(astraf0_set_threads(copy, 4) == ASTRAF0_OK);
+        for (pass = 0; pass < 2; ++pass) {
+            for (i = 0; i < (int)(sizeof(sizes) / sizeof(sizes[0])); ++i) {
+                int count = sizes[i];
+                CHECK(astraf0_predict(model, mel, count, .06f, serial, NULL) == ASTRAF0_OK);
+                CHECK(astraf0_predict(copy, mel, count, .06f, parallel, conf) == ASTRAF0_OK);
+                CHECK(!memcmp(serial, parallel, count * sizeof(float)));
+            }
         }
     }
     cutoff = score[48];

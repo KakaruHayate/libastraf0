@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #if defined(ASTRAF0_AVX2) && defined(_MSC_VER)
 #include <intrin.h>
@@ -9,6 +10,36 @@
 
 namespace af0 {
 namespace {
+
+void layer_norm(const Norm &norm, float *x, int n) {
+    for (int t = 0; t < n; ++t, x += dim) {
+        double sum = 0.;
+        for (int i = 0; i < dim; ++i) sum += x[i];
+        const float mean = float(sum / dim);
+        double sq = 0.;
+        for (int i = 0; i < dim; ++i) {
+            const float v = x[i] - mean;
+            sq += v * v;
+        }
+        const float scale = 1.f / std::sqrt(float(sq / dim) + 1e-5f);
+        for (int i = 0; i < dim; ++i)
+            x[i] = (x[i] - mean) * scale * norm.gain[i] + norm.bias[i];
+    }
+}
+
+void rms_norm(const Floats &gain, const float *x, float *out, int n) {
+    for (int t = 0; t < n; ++t, x += dim, out += dim) {
+        double sq = 0.;
+        for (int i = 0; i < dim; ++i) sq += x[i] * x[i];
+        const float scale = 1.f / std::sqrt(float(sq / dim) + std::numeric_limits<float>::epsilon());
+        for (int i = 0; i < dim; ++i)
+            out[i] = x[i] * scale * gain[i];
+    }
+}
+
+int peak_bin(const float *row) {
+    return int(std::max_element(row, row + ASTRAF0_PITCH_BINS) - row);
+}
 
 inline float silu(float x) {
     return x / (1.f + std::exp(-x));
@@ -105,7 +136,8 @@ const Kernels &kernels() {
     static const bool use_avx2 = has_avx2_fma();
     if (use_avx2) return avx2_kernels();
 #endif
-    static const Kernels portable{"portable", dense, stem, depthwise, swiglu};
+    static const Kernels portable{"portable", dense, stem, depthwise, swiglu,
+                                  layer_norm, rms_norm, peak_bin};
     return portable;
 }
 } // namespace af0

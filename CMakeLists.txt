@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(libastraf0 VERSION 0.1.0 LANGUAGES CXX)
+project(libastraf0 VERSION 0.1.1 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 option(BUILD_SHARED_LIBS "Build the shared library" ON)
@@ -59,8 +59,9 @@ install(FILES cmake/astraf0Config.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmak
 install(FILES include/astraf0.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES models/astraf0.onnx models/astraf0-q8.onnx models/LICENSE
         DESTINATION ${CMAKE_INSTALL_DATADIR}/astraf0/models)
-install(FILES LICENSE README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/astraf0)
-install(FILES docs/build.md docs/integration.md DESTINATION ${CMAKE_INSTALL_DATADIR}/astraf0/docs)
+install(FILES LICENSE README.md README.zh-CN.md DESTINATION ${CMAKE_INSTALL_DATADIR}/astraf0)
+install(FILES docs/build.md docs/build.zh-CN.md docs/integration.md docs/integration.zh-CN.md
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/astraf0/docs)
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     include(CTest)

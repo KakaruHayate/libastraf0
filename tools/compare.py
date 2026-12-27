@@ -188,6 +188,9 @@ def main():
                 compare(model, native, x, 0, q_model, cuda_model)
             compare(model, native, long[:1600], args.runs, q_model, cuda_model)
             compare(model, native, long, 0, q_model, cuda_model)
+            # Cross two native chunk boundaries. The reference always runs
+            # the complete sequence, including the short final pooling group.
+            compare(model, native, np.tile(long, (3, 1)), 0, q_model, cuda_model)
             if args.mel:
                 x = np.fromfile(args.mel, "<f4").reshape(-1, 128)
                 compare(model, native, x, args.runs, q_model, cuda_model)

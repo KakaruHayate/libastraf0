@@ -4,10 +4,6 @@
 
 namespace af0 {
 
-struct Norm {
-    Floats gain, bias;
-};
-
 struct Block {
     Floats gain;
     Conv conv;

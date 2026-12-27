@@ -1,19 +1,21 @@
-# 从源码构建
+# Building libastraf0
 
-预编译包只提供命令行程序。需要在自己的项目中调用 C 接口时，可以[直接引入源码或安装库](integration.md)。仓库已包含 FP32 和 Q8 模型，常规构建无需 Python、PyTorch 或 ONNX Runtime。
+[简体中文](build.zh-CN.md) · [Integration guide](integration.md)
 
-## 准备工具
+The source tree includes both FP32 and Q8 models. Building the native library and CLI requires CMake 3.16+, a C++17 compiler and system threads. The default test suite also uses a C compiler. Python is optional and only needed for packaging, model export and reference checks.
 
-使用 CMake 3.16 或更高版本、支持 C++17 的编译器和系统线程库。默认测试还需要 C 编译器。Linux 可使用 GCC 或 Clang，macOS 使用 Xcode Command Line Tools，Windows 使用带 C++ 桌面开发工具的 Visual Studio。在目标架构的原生环境中执行下列命令。
+## Get the source
+
+Use GCC or Clang on Linux, the Xcode Command Line Tools on macOS, or Visual Studio with the C++ desktop workload on Windows. Run the commands below on the target architecture.
 
 ```sh
-git clone --branch v0.1.0 --depth 1 https://github.com/KakaruHayate/libastraf0.git
+git clone --depth 1 https://github.com/KakaruHayate/libastraf0.git
 cd libastraf0
 ```
 
-## 构建独立 CLI
+## Build a standalone CLI
 
-### Linux 和 macOS
+### Linux and macOS
 
 ```sh
 cmake -S . -B build-cli -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
@@ -25,7 +27,7 @@ cmake --install build-cli --config Release --component cli --prefix build-cli/di
 
 ### Windows
 
-在 PowerShell 中使用 Visual Studio 生成器。ARM64 构建将 `-A x64` 替换为 `-A ARM64`，并安装匹配的 MSVC 工具集。
+Use PowerShell with the Visual Studio generator. For ARM64, install the MSVC ARM64 tools and replace `-A x64` with `-A ARM64`.
 
 ```powershell
 cmake -S . -B build-cli -A x64 -DBUILD_SHARED_LIBS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
@@ -35,11 +37,11 @@ cmake --install build-cli --config Release --component cli --prefix build-cli/di
 .\build-cli\dist\bin\astraf0_cli.exe models/astraf0.onnx mel.f32 0.06 4 > pitch.csv
 ```
 
-`--component cli` 只安装可执行文件。上述命令静态链接 libastraf0，Windows 同时静态链接 MSVC 运行库。Linux 和 macOS 仍使用系统运行库。最后一条命令需要准备 [Mel 输入](integration.md#输入和输出)，使用 Q8 时将模型路径换成 `models/astraf0-q8.onnx`。对于不支持 `ctest --test-dir` 的旧版 CTest，可进入构建目录执行 `ctest -C Release --output-on-failure`。
+The `cli` component installs just the executable. These configurations link libastraf0 statically, along with the MSVC runtime on Windows. Linux and macOS use the system runtime libraries. The final command requires a [Mel input file](integration.md#input-and-output). Pass `models/astraf0-q8.onnx` to use Q8. With older versions of CTest that lack `--test-dir`, run `ctest -C Release --output-on-failure` inside the build directory.
 
-## 构建并安装开发库
+## Install the library
 
-在仓库根目录使用单独的构建目录。默认构建共享库，静态库可将 `ON` 改为 `OFF`。Visual Studio 会使用默认目标架构，也可以显式指定 `-A x64` 或 `-A ARM64`。
+Use a separate build directory for the development package. Set `BUILD_SHARED_LIBS` to `OFF` for a static library. Visual Studio also accepts `-A x64` or `-A ARM64`.
 
 ```sh
 cmake -S . -B build-lib -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
@@ -48,33 +50,43 @@ ctest --test-dir build-lib -C Release --output-on-failure
 cmake --install build-lib --config Release --prefix build-lib/install
 ```
 
-完整安装包含 `include/astraf0.h`、库、CMake 包配置、已启用的工具，以及 `share/astraf0/models/` 下的模型和许可。将安装前缀的绝对路径传给消费项目的 `CMAKE_PREFIX_PATH`，即可使用 `find_package(astraf0 CONFIG REQUIRED)`。
+The full installation includes the C header, library, CMake package configuration, enabled tools, and the models and license in `share/astraf0/models/`. Set `CMAKE_PREFIX_PATH` to the absolute installation prefix in the consuming project.
 
-| 配置项 | 独立构建默认值 | 作用 |
+| Option | Default | Purpose |
 | --- | --- | --- |
-| `BUILD_SHARED_LIBS` | `ON` | 关闭后静态链接 libastraf0 |
-| `ASTRAF0_CLI` | `ON` | 构建 `astraf0_cli` |
-| `ASTRAF0_BENCHMARK` | `ON` | 构建 `astraf0_bench` |
-| `BUILD_TESTING` | `ON` | 构建 C 接口测试，验证两种模型 |
-| `ASTRAF0_AVX2` | `ON` | 在支持的 x86-64 构建中加入 AVX2/FMA 内核，并在运行时检测支持情况 |
+| `BUILD_SHARED_LIBS` | `ON` | Build a shared library |
+| `ASTRAF0_CLI` | `ON` | Build `astraf0_cli` |
+| `ASTRAF0_BENCHMARK` | `ON` | Build `astraf0_bench` |
+| `BUILD_TESTING` | `ON` | Test both models through the C API |
+| `ASTRAF0_AVX2` | `ON` | Include runtime-dispatched AVX2/FMA kernels on x86-64 |
 
-ARM64 和不支持 AVX2/FMA 的 CPU 使用通用实现。模型要求小端 IEEE 754 float32。
+ARM64 and CPUs without AVX2/FMA use the portable kernels. Models require little-endian IEEE 754 float32.
 
-## 复现发布包和原生基准
+## Package and benchmark the CLI
 
-在上述静态构建目录上运行打包脚本，需要 Python 3.9+，并保留 CLI 和基准工具。Linux 和 macOS 可将 `python` 替换为 `python3`。
+Use the static build above with the CLI and benchmark enabled. The script requires Python 3.9+ and only uses the standard library. Use `python3` where appropriate.
 
 ```sh
 python tools/package.py build-cli --threads 1 2 4 --runs 7
 ```
 
-脚本在临时目录执行安装，将 CLI 单独归档，再解压到空目录，用两份外部模型核对推理结果。生成的 `libastraf0-系统-架构.zip`（Windows）或 `.tar.gz`（Linux、macOS）仅含一个可执行文件。基准数据保存在构建目录的 `benchmark.csv`，GitHub Actions 还会将结果写入[运行摘要](https://github.com/KakaruHayate/libastraf0/actions/workflows/build.yml)。
+The script installs into a temporary directory, archives only the CLI, then extracts and tests it with both external models. It writes a ZIP on Windows or a compressed tar archive on Linux and macOS. The results stay in `build-cli/benchmark.csv` and appear in the [GitHub Actions summary](https://github.com/KakaruHayate/libastraf0/actions/workflows/build.yml).
 
-可单独运行 `build-cli/astraf0_bench models/astraf0.onnx 1600 11 1 4 12`，Visual Studio 的程序位于 `build-cli/Release/astraf0_bench.exe`。参数依次为模型路径、帧数、重复次数及一个或多个线程数。程序使用合成 Mel，预热 3 次，报告中位延迟和实时倍数（音频时长除以耗时），并逐次核对多线程和单线程输出。
+To time a single model, run `build-cli/astraf0_bench models/astraf0.onnx 1600 11 1 4 12`. With Visual Studio, use `build-cli/Release/astraf0_bench.exe`. Arguments specify the model, frame count, repetitions and thread counts. The benchmark warms up three times per configuration, checks each prediction against single-thread output and reports median latency and audio duration divided by latency.
 
-## 复现 PyTorch 对照
+## Compare two native builds
 
-使用共享库构建。对照脚本依赖 NumPy、PyTorch、torchaudio、ONNX 和 ONNX Runtime。下列命令使用与仓库模型对应的上游提交。Windows 使用 `build-lib/Release/astraf0.dll`，Linux 和 macOS 分别替换为 `build-lib/libastraf0.so` 和 `build-lib/libastraf0.dylib`。
+Build the baseline and candidate in separate directories with the same compiler and settings. Run the following command from the repository root, substituting the paths to both benchmark executables. On Windows, use `build-baseline/Release/astraf0_bench.exe` and `build-cli/Release/astraf0_bench.exe`.
+
+```sh
+python tools/benchmark_compare.py build-baseline/astraf0_bench build-cli/astraf0_bench --frames 100 1600 3205 --threads 1 4 12 24 --runs 15 --rounds 3
+```
+
+The script tests both models with synthetic Mel input and alternates which build runs first. Each CSV row shows the median of the per-round medians for one model, frame count and thread count. A positive `latency_reduction_pct` means the candidate took less time. Adjust the thread list for your CPU. Add `9923` to the frame list to exercise two chunk boundaries.
+
+## PyTorch comparison
+
+Build a shared library and install NumPy, PyTorch, torchaudio, ONNX and ONNX Runtime. Use the upstream revision below. On Linux or macOS substitute `build-lib/libastraf0.so` or `build-lib/libastraf0.dylib` for the Windows DLL.
 
 ```sh
 git clone https://github.com/KdaiP/AstraF0.git .reference/AstraF0
@@ -83,17 +95,17 @@ python tools/compare.py build-lib/Release/astraf0.dll --threads 1 --runs 11 --cu
 python tools/compare.py build-lib/Release/astraf0.dll --threads 12 --runs 11 --cuda
 ```
 
-无 CUDA 时省略 `--cuda`。`--threads` 同时设置原生库线程数和 PyTorch CPU 算子线程数。`--runs 0` 只做数值校验，`--mel mel.f32` 可追加自己的输入。脚本对照 ONNX Runtime 的 logits，使用上游 FP32 和独立模拟的 Q8 权重检查原生结果。启用 CUDA 时也将上游 GPU 结果与 CPU 结果进行比较。
+Omit `--cuda` for CPU-only checks. `--threads` sets both the native and PyTorch CPU thread counts. Use `--runs 0` to skip timing or `--mel mel.f32` to include your own input. The script checks logits against ONNX Runtime, validates native FP32 against the upstream network and verifies Q8 against independently quantized PyTorch weights. With CUDA enabled it also compares the upstream GPU and CPU outputs.
 
-性能对照取同一段合成信号的前 1600 帧 Mel，批量大小为 1。每组预热 3 次，再取多次测量的中位数。原生侧调用 `astraf0_predict`，PyTorch 侧执行 `network`、`_decode` 和同样的 `0.06` 清浊阈值判断。计时排除加载、Mel 提取及音频周期修正。CUDA 使用 FP32，关闭 TF32，输入和输出均驻留显存，每次计时前后同步。跨设备传输和正确性检查均在计时之外。
+The benchmark uses the first 1,600 Mel frames from the same synthetic waveform, batch size one, three warmups and the median of the timed runs. It compares `astraf0_predict` with PyTorch `network`, `_decode` and a confidence threshold of `0.06`. Model loading, feature extraction, waveform-based period refinement and correctness checks are outside the timer. CUDA runs in FP32 with TF32 disabled, synchronizes before and after each timed call and keeps inputs and outputs on the GPU.
 
-## 可选的模型导出
+## Optional model export
 
-导出需要额外安装 `onnxsim`。可复现环境为 Python 3.10、NumPy 1.26.4、PyTorch 2.12.1、ONNX 1.22.0、onnxsim 0.6.5。使用上一节检出的权重，先写入独立目录。
+Install `onnxsim` in addition to the dependencies above. The reference export used Python 3.10, NumPy 1.26.4, PyTorch 2.12.1, ONNX 1.22.0 and onnxsim 0.6.5. Export into a separate directory using the upstream checkout from the previous section.
 
 ```sh
 python tools/export_model.py .reference/AstraF0/astraf0/astraf0.pt build-lib/models/astraf0.onnx
 python tools/export_model.py .reference/AstraF0/astraf0/astraf0.pt build-lib/models/astraf0-q8.onnx --q8
 ```
 
-上游 `astraf0.pt` 的 SHA-256 为 `439ea8a8d2b98ae8b58ac2ea72cbe0ece6b260b7a388293943bd68bd4edbf3c1`。导出器嵌入格式版本和 CRC32，重新保存或修改 ONNX 图可能导致原生加载器拒绝该文件。
+The SHA-256 of `astraf0.pt` is `439ea8a8d2b98ae8b58ac2ea72cbe0ece6b260b7a388293943bd68bd4edbf3c1`. The exporter embeds a format version and CRC32. Editing or reserializing the graph may make it incompatible with the native loader.

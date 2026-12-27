@@ -5,40 +5,14 @@
 #include <array>
 #include <cmath>
 #include <fstream>
-#include <limits>
 #include <memory>
 
 namespace af0 {
 namespace {
 
-constexpr int chunk_frames = 1600;
+constexpr int chunk_frames = 4800;
 constexpr int context = 296; // 4-frame aligned; covers 4 low-rate and 3 full-rate convolutions.
-
-void layer_norm(const Norm &norm, float *x, int n) {
-    for (int t = 0; t < n; ++t, x += dim) {
-        double sum = 0.;
-        for (int i = 0; i < dim; ++i) sum += x[i];
-        const float mean = float(sum / dim);
-        double sq = 0.;
-        for (int i = 0; i < dim; ++i) {
-            const float v = x[i] - mean;
-            sq += v * v;
-        }
-        const float scale = 1.f / std::sqrt(float(sq / dim) + 1e-5f);
-        for (int i = 0; i < dim; ++i)
-            x[i] = (x[i] - mean) * scale * norm.gain[i] + norm.bias[i];
-    }
-}
-
-void rms_norm(const Floats &gain, const float *x, float *out, int n) {
-    for (int t = 0; t < n; ++t, x += dim, out += dim) {
-        double sq = 0.;
-        for (int i = 0; i < dim; ++i) sq += x[i] * x[i];
-        const float scale = 1.f / std::sqrt(float(sq / dim) + std::numeric_limits<float>::epsilon());
-        for (int i = 0; i < dim; ++i)
-            out[i] = x[i] * scale * gain[i];
-    }
-}
+static_assert(chunk_frames % 4 == 0 && context % 4 == 0);
 
 struct Range {
     int first, end;
@@ -48,31 +22,33 @@ struct Range {
     }
 };
 
-// Work backwards from the requested frames. Each depthwise convolution
-// consumes another 15 frames of context. Its pointwise FFN needs no padding.
+// The caller prepares the first normalized input. Each strip produces the
+// next layer's normalized rows before releasing its work, so a convolution
+// only needs one synchronization point per layer. The two buffers alternate
+// to keep neighbouring rows read-only until all workers have finished.
 template<size_t Layers>
 void lynx_stack(Threads &threads, const Kernels &ops, const Block (&blocks)[Layers], float *x,
                 float *scratch, int frames, Range target) {
+    float *input = scratch, *next = input + frames * dim;
+    float *temp = next + frames * dim;
     for (int layer = 0; layer < int(Layers); ++layer) {
         const auto &b = blocks[layer];
         const auto dst = target.grow((int(Layers) - 1 - layer) * radius, frames);
-        const auto src = dst.grow(radius, frames);
-        // Keep normalized frames read-only until every neighbour has been
-        // consumed. Each worker owns disjoint rows of h, wide and x.
-        threads.parallel(src.size(), [&](int a, int z) {
-            rms_norm(b.gain, x + (src.first + a) * dim, scratch + a * dim, z - a);
-        });
-        threads.parallel(dst.size(), [&](int a, int z) {
-            const int delta = dst.first - src.first;
-            float *h = scratch + (src.size() + a) * dim;
-            float *wide = scratch + (src.size() + dst.size() + 2 * a) * dim;
-            ops.depthwise(b.conv, scratch, h, src.size(), delta + a, delta + z);
+        threads.parallel(dst.size(), [&](int a, int z, int s) {
+            const int start = dst.first + a;
+            float *h = temp + 3 * s * dim;
+            float *wide = h + (z - a) * dim;
+            float *rows = x + start * dim;
+            ops.depthwise(b.conv, input, h, frames, start, dst.first + z);
             for (int i = 0; i < 2; ++i) {
                 ops.dense(b.ffn[i], h, wide, z - a, false);
                 ops.swiglu(wide, h, z - a);
             }
-            ops.dense(b.ffn[2], h, x + (dst.first + a) * dim, z - a, true);
+            ops.dense(b.ffn[2], h, rows, z - a, true);
+            if (layer + 1 < int(Layers))
+                ops.rms_norm(blocks[layer + 1].gain, rows, next + start * dim, z - a);
         });
+        std::swap(input, next);
     }
 }
 
@@ -97,48 +73,70 @@ void upsample(const Conv &up, const float *low, float *x, Range dst) {
     }
 }
 
+float *prepare_workspace(const Threads &threads, Floats &work, size_t frames) {
+    // Size once for the largest possible block, including both context wings.
+    const int n = int(std::min<size_t>(frames, chunk_frames + 2 * context));
+    // Keep both normalized inputs for neighbouring convolutions, but only
+    // one strip of hidden and double-width FFN rows per active worker.
+    // The stem needs just one normalized buffer, the head needs none.
+    static_assert(stem_width <= 4 * dim && head_width <= 3 * dim);
+    const size_t needed = (3 * n + (n + 3) / 4 + 3 * threads.scratch_rows(n)) * dim;
+    // All row widths are multiples of a cache line. Keep adjacent strips
+    // from writing to the same line, even when they run on different cores.
+    constexpr size_t alignment = 64;
+    constexpr size_t padding = alignment / sizeof(float) - 1;
+    if (work.size() < needed + padding) {
+        Floats().swap(work);
+        work.resize(needed + padding);
+    }
+    void *base = work.data();
+    size_t bytes = work.size() * sizeof(float);
+    return static_cast<float *>(std::align(alignment, needed * sizeof(float), base, bytes));
+}
+
 // The projection, each Lynx block and the output layer share one workspace.
-const float *forward(Threads &threads, const Network &net, Floats &work, const float *mel,
-                     int n, int offset, int count) {
+template<class Emit>
+void forward(Threads &threads, const Network &net, float *x, const float *mel,
+             int n, int offset, int count, const Emit &emit) {
     const Kernels &ops = kernels();
     const int pooled = (n + 3) / 4;
-    constexpr int width = std::max({stem_width, 4 * dim, head_width});
-    const size_t needed = n * (width + dim) + pooled * dim;
-    if (work.size() < needed) work = Floats(needed);
-    float *scratch = work.data();
-    float *x = scratch + n * width;
     float *low = x + n * dim;
-    threads.parallel(n, [&](int a, int z) {
-        float *features = scratch + a * stem_width;
+    float *scratch = low + pooled * dim;
+    threads.parallel(n, [&](int a, int z, int s) {
+        float *features = scratch + pooled * dim + s * stem_width;
         float *rows = x + a * dim;
         ops.stem(net.stem, mel, features, n, a, z);
         ops.dense(net.projection, features, rows, z - a, false);
-        layer_norm(net.first, rows, z - a);
-        pool(rows, low + (a / 4) * dim, z - a);
+        ops.layer_norm(net.first, rows, z - a);
+        const int base = (a / 4) * dim;
+        pool(rows, low + base, z - a);
+        ops.rms_norm(net.encoder[0].gain, low + base, scratch + base, (z - a + 3) / 4);
     });
     const Range target{offset, offset + count};
     const Range high = target.grow(3 * radius, n);
     const Range reduced{high.first / 4, (high.end + 3) / 4};
     lynx_stack(threads, ops, net.encoder, low, scratch, pooled, reduced);
-    threads.parallel(high.size(), [&](int a, int z) {
+    threads.parallel(high.size(), [&](int a, int z, int) {
+        const int base = (high.first + a) * dim;
         upsample(net.up, low, x, {high.first + a, high.first + z});
+        ops.rms_norm(net.full[0].gain, x + base, scratch + base, z - a);
     });
     lynx_stack(threads, ops, net.full, x, scratch, n, target);
-    threads.parallel(count, [&](int a, int z) {
+    threads.parallel(count, [&](int a, int z, int s) {
         float *rows = x + (offset + a) * dim;
-        layer_norm(net.last, rows, z - a);
-        ops.dense(net.head, rows, scratch + a * head_width, z - a, false);
+        ops.layer_norm(net.last, rows, z - a);
+        ops.dense(net.head, rows, scratch + s * head_width, z - a, false);
+        emit(a, z, scratch + s * head_width, ops);
     });
-    return scratch;
 }
 
 float sigmoid(float x) {
     return 1.f / (1.f + std::exp(-x));
 }
 
-float decode(const float *row, float threshold, float &confidence) {
+float decode(const Kernels &ops, const float *row, float threshold, float &confidence) {
     // Sigmoid is monotone. Only the peak and its neighbours need exponentials.
-    const int peak = int(std::max_element(row, row + ASTRAF0_PITCH_BINS) - row);
+    const int peak = ops.peak_bin(row);
     confidence = sigmoid(row[peak]);
     if (confidence <= threshold) return 0.f;
     static const auto cents = [] {
@@ -177,21 +175,24 @@ astraf0_status run(astraf0_model *m, const float *mel, size_t frames, float thre
         if (!std::isfinite(mel[i])) return ASTRAF0_INVALID_ARGUMENT;
 
     try {
+        float *work = prepare_workspace(*m->threads, m->work, frames);
         for (size_t start = 0; start < frames; start += chunk_frames) {
             const size_t end = std::min(frames, start + chunk_frames);
             const size_t left = start > context ? start - context : 0;
             const size_t right = std::min(frames, end + context);
-            const float *row = forward(*m->threads, m->net, m->work, mel + left * ASTRAF0_MEL_BINS,
-                                       int(right - left), int(start - left), int(end - start));
-            for (size_t t = start; t < end; ++t, row += head_width) {
-                if (logits) {
-                    std::copy_n(row, ASTRAF0_PITCH_BINS, logits + t * ASTRAF0_PITCH_BINS);
-                } else {
-                    float score;
-                    hz[t] = decode(row, threshold, score);
-                    if (confidence) confidence[t] = score;
+            forward(*m->threads, m->net, work, mel + left * ASTRAF0_MEL_BINS,
+                    int(right - left), int(start - left), int(end - start),
+                    [&](int a, int z, const float *row, const Kernels &ops) {
+                for (size_t t = start + a; t < start + z; ++t, row += head_width) {
+                    if (logits) {
+                        std::copy_n(row, ASTRAF0_PITCH_BINS, logits + t * ASTRAF0_PITCH_BINS);
+                    } else {
+                        float score;
+                        hz[t] = decode(ops, row, threshold, score);
+                        if (confidence) confidence[t] = score;
+                    }
                 }
-            }
+            });
         }
         return ASTRAF0_OK;
     } catch (const std::bad_alloc &) {
