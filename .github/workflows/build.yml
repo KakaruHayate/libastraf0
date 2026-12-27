@@ -1,0 +1,44 @@
+name: Build and benchmark
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+          - os: ubuntu-24.04-arm
+          - os: macos-15
+          - os: macos-15-intel
+          - os: windows-2025
+            args: -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          - os: windows-11-arm
+            args: -A ARM64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.args }}
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Test both models and thread counts
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Test installation, benchmark and package
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/package.py build
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/libastraf0-*.*
+          archive: false
+          if-no-files-found: error
