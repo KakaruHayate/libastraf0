@@ -9,7 +9,7 @@ libastraf0 是 [AstraF0](https://github.com/KdaiP/AstraF0) 的 C++17 CPU 推理�
 ## 快速开始
 
 1. 在 [Releases](https://github.com/KakaruHayate/libastraf0/releases/latest) 选择 Linux、macOS 或 Windows 对应的 x64 或 ARM64 包。解压后只有 `astraf0_cli` 或 `astraf0_cli.exe`。
-2. 下载 [FP32 模型](https://raw.githubusercontent.com/KakaruHayate/libastraf0/v0.1.1/models/astraf0.onnx) 或体积更小的 [Q8 模型](https://raw.githubusercontent.com/KakaruHayate/libastraf0/v0.1.1/models/astraf0-q8.onnx)。两者都使用 FP32 输入和输出。Q8 对部分权重量化，可能改变音高和清浊判定。
+2. 下载 [FP32 模型](https://raw.githubusercontent.com/KakaruHayate/libastraf0/v0.1.2/models/astraf0.onnx) 或体积更小的 [Q8 模型](https://raw.githubusercontent.com/KakaruHayate/libastraf0/v0.1.2/models/astraf0-q8.onnx)。两者都使用 FP32 输入和输出。Q8 对部分权重量化，可能改变音高和清浊判定。
 3. 将模型和 `mel.f32` 放在 CLI 旁。输入为无文件头、按帧连续排列的小端 `float32[T,128]`，每帧 512 字节。已有音频时，先按[特征规格](docs/integration.zh-CN.md#输入和输出)提取自然对数 Mel。
 
 Linux 和 macOS
@@ -26,18 +26,39 @@ Windows PowerShell
 
 使用 Q8 时将文件名换为 `astraf0-q8.onnx`。最后两个参数分别为置信度阈值和线程数（1–24），省略时使用 `0.06` 和 `1`。输出 CSV 包含 `time_s,f0_hz,confidence` 三列，每帧间隔 10 ms。置信度不超过阈值时，F0 记为 0。
 
-## 与 PyTorch 的性能对比
+## CPU 后端与性能
 
-当前源码构建与 PyTorch 使用同一份 1600 帧 Mel（约 16 秒合成音频），从输入到完成 F0 解码的中位耗时如下，单位为毫秒，越低越好。
+x64 版根据 CPU 和操作系统支持情况自动选择 **AVX2 + FMA → AVX → SSE2**，无 AVX2 的设备可直接使用同一份程序。ARM64 使用 NEON。可通过 `astraf0_backend()` 查看实际后端。
 
-| CPU 线程数 | libastraf0 CPU | PyTorch CPU | PyTorch CUDA |
-| ---: | ---: | ---: | ---: |
-| 1 | 51.36 | 158.30 | 15.87 |
-| 12 | 7.74 | 41.16 | 17.04 |
+### 从 Mel 到 F0，含解码
 
-测试使用 Xeon E5-2675 v3、GeForce RTX 2070 和 PyTorch 2.12.1。各组均使用 FP32，预热 3 次、计时 11 次。线程数为主机端设置，CUDA 在每次计时前后同步。耗时不含模型加载、Mel 提取或主机与显存间的数据传输。[复现对照测试](docs/build.zh-CN.md#复现-pytorch-对照)
+同一份 1600 帧 Mel（约 16 秒音频），FP32 中位耗时，单位为毫秒。与 v0.1.1 通用版相比，单线程 AVX 和 SSE2 的吞吐分别提升至 **8.31 倍**和 **3.14 倍**。
 
-另用合成 Mel 进行[原生版本对照](docs/build.zh-CN.md#比较两个原生版本)，当前源码构建相对 v0.1.0 在 24 种配置下的中位耗时降低了 14.9%–44.9%。两版均使用 MSVC x64 Release，覆盖 FP32 和 Q8、100/1600/3205 帧以及 1/4/12/24 线程。每组交替运行 3 轮，每轮每个版本计时 15 次。
+| 实现 | 1 线程 | 12 线程 |
+| --- | ---: | ---: |
+| libastraf0 AVX2 + FMA | 53.54 | 6.16 |
+| libastraf0 AVX | 85.87 | 9.10 |
+| libastraf0 SSE2 | 227.39 | 22.67 |
+| v0.1.1 通用版 | 713.61 | 68.54 |
+| PyTorch CPU | 160.00 | 39.12 |
+| PyTorch CUDA | 15.49 | 18.89 |
+
+Xeon E5-2675 v3、RTX 2070、PyTorch 2.12.1。预热 3 次，计时 11 次。线程数为主机端设置。CUDA 每次计时前后同步。耗时不含模型加载、Mel 提取和 CPU 与 GPU 间的数据传输。
+
+### 与 HSPE 的单核速度对比
+
+同一段 10 秒、16 kHz 合成波形，包含特征提取、推理、解码和输出时间网格对齐。每项独立运行 5 轮，表中为单次平均进程 CPU 时间的中位数。实时倍数越高，整段音频处理越快。
+
+| 实现 | CPU 耗时 (ms) | 实时倍数 |
+| --- | ---: | ---: |
+| libastraf0 AVX2 + FMA | 53.29 | 187.6× |
+| libastraf0 AVX | 74.61 | 134.0× |
+| AstraF0 · PyTorch CPU | 112.91 | 88.6× |
+| libastraf0 SSE2 | 152.64 | 65.5× |
+| HSPE-Fast · ONNX Runtime | 176.47 | 56.7× |
+| HSPE · ONNX Runtime | 563.92 | 17.7× |
+
+两项测试均在同一台 Xeon 上运行。通过编译选项限制 libastraf0 的指令集，PyTorch 和 ONNX Runtime 使用各自默认的 CPU 优化。结果只反映本机吞吐，不能推断旧 CPU 实际速度、流式首帧延迟或音高精度。[复现步骤、Q8 与逐次数据](docs/benchmarks/v0.1.2/README.zh-CN.md)
 
 ## 许可
 

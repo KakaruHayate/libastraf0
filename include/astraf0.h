@@ -42,6 +42,8 @@ ASTRAF0_API astraf0_status astraf0_load_memory(const void *data, size_t bytes,
                                                astraf0_model **out);
 ASTRAF0_API void astraf0_free(astraf0_model *model);
 ASTRAF0_API const char *astraf0_status_string(astraf0_status status);
+/* Selected at runtime. Returns a static string such as "avx2+fma", "avx",
+ * "sse2", "neon" or "portable". New backends may be added. */
 ASTRAF0_API const char *astraf0_backend(void);
 
 /* Includes the caller. Defaults to 1. Workers are reused across calls.

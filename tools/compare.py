@@ -1,8 +1,11 @@
 """Check native Mel-to-F0 against upstream PyTorch and the simplified ONNX graph."""
 import argparse
 import copy
+from contextlib import ExitStack
 import ctypes as ct
+import json
 from pathlib import Path
+import platform
 import sys
 import time
 
@@ -33,8 +36,13 @@ class Native:
         opts.intra_op_num_threads = 1
         self.session = ort.InferenceSession(data, opts, providers=["CPUExecutionProvider"])
         self.check(self.lib.astraf0_load_memory(data, len(data), ct.byref(self.model)))
-        self.check(self.lib.astraf0_set_threads(self.model, threads))
-        print(f"{model.name}  {self.lib.astraf0_backend().decode()}  {len(data):,} bytes")
+        try:
+            self.check(self.lib.astraf0_set_threads(self.model, threads))
+        except Exception:
+            self.close()
+            raise
+        self.backend = self.lib.astraf0_backend().decode()
+        print(f"{model.name}  {self.backend}  {len(data):,} bytes")
 
     @staticmethod
     def check(code):
@@ -70,7 +78,7 @@ def reference(model, x):
     return y, torch.where(conf > 0.06, hz, 0.), conf
 
 
-def median_ms(fn, runs, sync=None):
+def timings_ms(fn, runs, sync=None):
     for _ in range(3):
         fn()
     times = []
@@ -82,7 +90,7 @@ def median_ms(fn, runs, sync=None):
         if sync:
             sync()
         times.append((time.perf_counter_ns() - start) / 1e6)
-    return np.median(times)
+    return times
 
 
 def quantized_reference(model):
@@ -103,13 +111,14 @@ def check_outputs(raw, hz, conf, ref, ref_hz, ref_conf):
     np.testing.assert_allclose(hz, ref_hz, rtol=2.8e-5, atol=0)
 
 
-def compare(model, native, x, runs, q_model, cuda_model):
+def compare(model, natives, x, runs, q_model, cuda_model, measurements):
     # Both paths take a single complete Mel matrix. Compare chunk boundaries
     # to an independent full PyTorch forward, including every raw pitch logit.
     tx = torch.from_numpy(x.T.copy())[None]
     ref, ref_hz, ref_conf = (y[0].numpy() for y in reference(model, tx))
     hz = np.empty(len(x), np.float32)
     conf = np.empty_like(hz)
+    native = natives[0]
     native.predict(x, hz, conf)
     raw = native.logits(x)
     graph_raw, = native.session.run(["logits"], {"mel": x})
@@ -128,6 +137,12 @@ def compare(model, native, x, runs, q_model, cuda_model):
     if native.q8:
         ref, ref_hz, ref_conf = (y[0].numpy() for y in reference(q_model, tx))
     check_outputs(raw, hz, conf, ref, ref_hz, ref_conf)
+    # Every extra build must pass the same numerical checks, including long inputs.
+    for other in natives[1:]:
+        other.predict(x, hz, conf)
+        logits = other.logits(x)
+        np.testing.assert_allclose(graph_raw, logits, atol=0.001, rtol=1e-5)
+        check_outputs(logits, hz, conf, ref, ref_hz, ref_conf)
     if cuda_model is not None and not native.q8:
         # The benchmark starts with Mel and ends with decoded tracks on device.
         gpu_x = tx.cuda()
@@ -135,10 +150,14 @@ def compare(model, native, x, runs, q_model, cuda_model):
         check_outputs(*gpu, ref, ref_hz, ref_conf)
     if runs:
         def report(label, fn, sync=None):
-            ms = median_ms(fn, runs, sync)
+            times = timings_ms(fn, runs, sync)
+            ms = float(np.median(times))
+            measurements.append(dict(backend=label, frames=len(x), median_ms=ms, times_ms=times))
             print(f"  {label:18} median {ms:.3f} ms  {10 * len(x) / ms:.1f}x real time")
 
-        report("native CPU Q8" if native.q8 else "native CPU FP32", lambda: native.predict(x, hz, conf))
+        for impl in natives:
+            label = impl.backend + (" Q8" if impl.q8 else " FP32")
+            report(label, lambda impl=impl: impl.predict(x, hz, conf))
         if not native.q8:
             report("PyTorch CPU FP32", lambda: reference(model, tx))
             if cuda_model is not None:
@@ -149,6 +168,9 @@ def compare(model, native, x, runs, q_model, cuda_model):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
+    parser.add_argument("--extra-libraries", type=Path, nargs="+", default=[],
+                        help="check and time additional native builds on the same inputs")
+    parser.add_argument("--json", type=Path, help="save individual timings and medians")
     parser.add_argument("--upstream", type=Path, default=Path(".reference/AstraF0"))
     parser.add_argument("--models", type=Path, nargs="+",
                         default=[Path("models/astraf0.onnx"), Path("models/astraf0-q8.onnx")])
@@ -181,21 +203,26 @@ def main():
         torch.backends.cudnn.conv.fp32_precision = "ieee"
         cuda_model = copy.deepcopy(model).cuda()
         print(f"CUDA {torch.version.cuda}, {torch.cuda.get_device_name()}, FP32, transfers excluded")
+    measurements = []
+    cases = [(x, 0) for x in small] + [(long[:1600], args.runs), (long, 0),
+                                      (np.tile(long, (3, 1)), 0)]  # two chunk boundaries
+    if args.mel:
+        cases.append((np.fromfile(args.mel, "<f4").reshape(-1, 128), args.runs))
     for path in args.models:
-        native = Native(args.library, path, args.threads)
-        try:
-            for x in small:
-                compare(model, native, x, 0, q_model, cuda_model)
-            compare(model, native, long[:1600], args.runs, q_model, cuda_model)
-            compare(model, native, long, 0, q_model, cuda_model)
-            # Cross two native chunk boundaries. The reference always runs
-            # the complete sequence, including the short final pooling group.
-            compare(model, native, np.tile(long, (3, 1)), 0, q_model, cuda_model)
-            if args.mel:
-                x = np.fromfile(args.mel, "<f4").reshape(-1, 128)
-                compare(model, native, x, args.runs, q_model, cuda_model)
-        finally:
-            native.close()
+        with ExitStack() as stack:
+            natives = []
+            for library in [args.library, *args.extra_libraries]:
+                impl = Native(library, path, args.threads)
+                stack.callback(impl.close)
+                natives.append(impl)
+            for x, runs in cases:
+                compare(model, natives, x, runs, q_model, cuda_model, measurements)
+    if args.json:
+        report = dict(platform=platform.platform(), python=platform.python_version(),
+                      torch=torch.__version__, onnxruntime=ort.__version__,
+                      gpu=torch.cuda.get_device_name() if args.cuda else None,
+                      threads=args.threads, warmups=3, runs=args.runs, measurements=measurements)
+        args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -58,9 +58,14 @@ cmake --install build-lib --config Release --prefix build-lib/install
 | `ASTRAF0_CLI` | `ON` | 构建 `astraf0_cli` |
 | `ASTRAF0_BENCHMARK` | `ON` | 构建 `astraf0_bench` |
 | `BUILD_TESTING` | `ON` | 构建 C 接口测试，验证两种模型 |
-| `ASTRAF0_AVX2` | `ON` | 在支持的 x86-64 构建中加入 AVX2/FMA 内核，并在运行时检测支持情况 |
+| `ASTRAF0_AVX2` | `ON` | 为支持的 x86-64 构建加入 AVX2 + FMA 内核 |
+| `ASTRAF0_AVX` | `ON` | 为支持的 x86-64 构建加入独立的 AVX 内核，无需 FMA |
 
-ARM64 和不支持 AVX2/FMA 的 CPU 使用通用实现。模型要求小端 IEEE 754 float32。
+### CPU 后端选择
+
+x64 默认将三种内核编入同一个程序。首次推理或调用 `astraf0_backend()` 时，库根据 CPU 和操作系统的支持情况依次选择 `avx2+fma`、`avx`、`sse2`。ARM64 使用 `neon`，其余目标保留 `portable`。模型要求小端 IEEE 754 float32。不同内核的浮点舍入可能略有差异。
+
+从 v0.1.2 起，单独设置 `-DASTRAF0_AVX2=OFF` 仍允许在支持 AVX 的 CPU 上使用 AVX。要完全排除两个 AVX 内核，增加 `-DASTRAF0_AVX=OFF`。面向旧 CPU 分发时，避免给整个工程设置 `-march=native`、`-mavx` 或 `/arch:AVX2` 等全局选项，以免编译器在分派前生成目标设备不支持的指令。
 
 ## 复现发布包和原生基准
 
@@ -85,6 +90,8 @@ python tools/benchmark_compare.py build-baseline/astraf0_bench build-cli/astraf0
 脚本使用合成 Mel 测试两个模型，每轮交替两个版本的运行顺序。CSV 每行对应一种模型、帧数和线程数组合，先对每轮计时取中位数，再取各轮的中位数。`latency_reduction_pct` 为正表示待测版耗时更低。可根据 CPU 调整线程数，在帧数列表中追加 `9923` 可覆盖两处分块接缝。
 
 ## 复现 PyTorch 对照
+
+[v0.1.2 基准与复现步骤](benchmarks/v0.1.2/README.zh-CN.md)包含 AVX、SSE2、v0.1.1 通用版、PyTorch CPU/CUDA 对照，以及从波形开始的 HSPE 与 HSPE-Fast 单核测试。使用 `--extra-libraries` 可在一次运行中验证并测量多个库，`--json` 保存逐次耗时。
 
 使用共享库构建。对照脚本依赖 NumPy、PyTorch、torchaudio、ONNX 和 ONNX Runtime。下列命令使用与仓库模型对应的上游提交。Windows 使用 `build-lib/Release/astraf0.dll`，Linux 和 macOS 分别替换为 `build-lib/libastraf0.so` 和 `build-lib/libastraf0.dylib`。
 

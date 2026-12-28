@@ -58,9 +58,14 @@ The full installation includes the C header, library, CMake package configuratio
 | `ASTRAF0_CLI` | `ON` | Build `astraf0_cli` |
 | `ASTRAF0_BENCHMARK` | `ON` | Build `astraf0_bench` |
 | `BUILD_TESTING` | `ON` | Test both models through the C API |
-| `ASTRAF0_AVX2` | `ON` | Include runtime-dispatched AVX2/FMA kernels on x86-64 |
+| `ASTRAF0_AVX2` | `ON` | Include AVX2 + FMA kernels in supported x86-64 builds |
+| `ASTRAF0_AVX` | `ON` | Include independent AVX kernels that require no FMA in supported x86-64 builds |
 
-ARM64 and CPUs without AVX2/FMA use the portable kernels. Models require little-endian IEEE 754 float32.
+### CPU backend selection
+
+The default x64 binary includes three paths. On the first inference or call to `astraf0_backend()`, the library checks CPU and OS support and selects `avx2+fma`, `avx` or `sse2`, in that order. ARM64 uses `neon`. Other targets retain `portable`. Models require little-endian IEEE 754 float32. Floating-point rounding can vary slightly between kernels.
+
+Starting with v0.1.2, `-DASTRAF0_AVX2=OFF` still allows AVX on capable CPUs. Add `-DASTRAF0_AVX=OFF` to exclude both AVX paths. When distributing to older CPUs, avoid global flags such as `-march=native`, `-mavx` or `/arch:AVX2`. They can introduce unsupported instructions before runtime dispatch.
 
 ## Package and benchmark the CLI
 
@@ -85,6 +90,8 @@ python tools/benchmark_compare.py build-baseline/astraf0_bench build-cli/astraf0
 The script tests both models with synthetic Mel input and alternates which build runs first. Each CSV row shows the median of the per-round medians for one model, frame count and thread count. A positive `latency_reduction_pct` means the candidate took less time. Adjust the thread list for your CPU. Add `9923` to the frame list to exercise two chunk boundaries.
 
 ## PyTorch comparison
+
+The [v0.1.2 results and reproduction steps](benchmarks/v0.1.2/README.md) cover AVX, SSE2, the v0.1.1 portable build, PyTorch CPU and CUDA, and a separate single-core waveform test with HSPE and HSPE-Fast. Pass `--extra-libraries` to check and time several builds together, and `--json` to keep every timing.
 
 Build a shared library and install NumPy, PyTorch, torchaudio, ONNX and ONNX Runtime. Use the upstream revision below. On Linux or macOS substitute `build-lib/libastraf0.so` or `build-lib/libastraf0.dylib` for the Windows DLL.
 

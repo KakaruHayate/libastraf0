@@ -106,7 +106,7 @@ public:
     }
 
     // fn(first, end, scratch_row) must not throw. Strips align to both
-    // pooling (4) and AVX2 (6), including on the single-thread path.
+    // pooling (4) and vectorized matrix products (2 or 6), including on the single-thread path.
     template<class F>
     void parallel(int n, const F &fn) {
         if (workers.empty() || n < 24) {

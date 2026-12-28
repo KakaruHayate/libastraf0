@@ -53,8 +53,10 @@ int main(int argc, char **argv) {
     int q8, i, j, t;
     float cutoff;
 
+    const char *expected = getenv("ASTRAF0_TEST_BACKEND");
     CHECK(argc == 3);
     printf("backend %s\n", astraf0_backend());
+    if (expected && *expected) CHECK(!strcmp(expected, astraf0_backend()));
     CHECK(astraf0_load(NULL, &model) == ASTRAF0_INVALID_ARGUMENT);
     CHECK(astraf0_load(argv[1], NULL) == ASTRAF0_INVALID_ARGUMENT);
     CHECK(astraf0_load("nonexistent.onnx", &model) == ASTRAF0_IO_ERROR);

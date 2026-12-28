@@ -42,6 +42,9 @@ struct Kernels {
 };
 
 const Kernels &kernels();
+#ifdef ASTRAF0_AVX
+const Kernels &avx_kernels();
+#endif
 #ifdef ASTRAF0_AVX2
 const Kernels &avx2_kernels();
 #endif

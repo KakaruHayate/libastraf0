@@ -1,0 +1,287 @@
+{
+  "cpu": "Intel(R) Xeon(R) CPU E5-2675 v3 @ 1.80GHz",
+  "platform": "Windows-11-10.0.26340-SP0",
+  "python": "3.12.13",
+  "numpy": "2.3.5",
+  "core": 28,
+  "threads": 1,
+  "seconds_per_batch": 6.0,
+  "audio_seconds": 10,
+  "sample_rate": 16000,
+  "hop_size": 256,
+  "seed": 0,
+  "summary": {
+    "AstraF0": {
+      "cpu_ms": 112.9127358490566,
+      "xrt": 88.56396866840731,
+      "sd_xrt": 1.5812012442909695
+    },
+    "HSPE": {
+      "cpu_ms": 563.9204545454545,
+      "xrt": 17.732997481108313,
+      "sd_xrt": 0.3231165700628932
+    },
+    "HSPE-Fast": {
+      "cpu_ms": 176.47058823529412,
+      "xrt": 56.666666666666664,
+      "sd_xrt": 2.858757008786579
+    },
+    "libastraf0 avx": {
+      "cpu_ms": 74.609375,
+      "xrt": 134.03141361256544,
+      "sd_xrt": 1.1561155865814257
+    },
+    "libastraf0 avx2+fma": {
+      "cpu_ms": 53.292410714285715,
+      "xrt": 187.64397905759162,
+      "sd_xrt": 4.043628728287441
+    },
+    "libastraf0 sse2": {
+      "cpu_ms": 152.64423076923077,
+      "xrt": 65.51181102362204,
+      "sd_xrt": 1.3188226774192346
+    }
+  },
+  "measurements": [
+    {
+      "round": 1,
+      "tracker": "libastraf0 avx2+fma",
+      "backend": "avx2+fma",
+      "calls": 112,
+      "cpu_ms": 53.431919642857146,
+      "wall_ms": 53.83615892857766
+    },
+    {
+      "round": 1,
+      "tracker": "HSPE-Fast",
+      "backend": "onnxruntime 1.32.0 CPU",
+      "calls": 36,
+      "cpu_ms": 169.27083333333334,
+      "wall_ms": 171.5371499999997
+    },
+    {
+      "round": 1,
+      "tracker": "libastraf0 sse2",
+      "backend": "sse2",
+      "calls": 39,
+      "cpu_ms": 155.44871794871796,
+      "wall_ms": 156.80040769233855
+    },
+    {
+      "round": 1,
+      "tracker": "libastraf0 avx",
+      "backend": "avx",
+      "calls": 80,
+      "cpu_ms": 75.390625,
+      "wall_ms": 75.64796999999999
+    },
+    {
+      "round": 1,
+      "tracker": "AstraF0",
+      "backend": "torch 2.11.0+cpu CPU",
+      "calls": 52,
+      "cpu_ms": 116.58653846153847,
+      "wall_ms": 117.37983461538394
+    },
+    {
+      "round": 1,
+      "tracker": "HSPE",
+      "backend": "onnxruntime 1.32.0 CPU",
+      "calls": 11,
+      "cpu_ms": 563.9204545454545,
+      "wall_ms": 568.1420727272449
+    },
+    {
+      "round": 2,
+      "tracker": "libastraf0 avx",
+      "backend": "avx",
+      "calls": 81,
+      "cpu_ms": 73.68827160493827,
+      "wall_ms": 74.14342716049164
+    },
+    {
+      "round": 2,
+      "tracker": "libastraf0 sse2",
+      "backend": "sse2",
+      "calls": 41,
+      "cpu_ms": 147.484756097561,
+      "wall_ms": 148.3045439024686
+    },
+    {
+      "round": 2,
+      "tracker": "HSPE",
+      "backend": "onnxruntime 1.32.0 CPU",
+      "calls": 11,
+      "cpu_ms": 542.6136363636364,
+      "wall_ms": 546.4938999999008
+    },
+    {
+      "round": 2,
+      "tracker": "HSPE-Fast",
+      "backend": "onnxruntime 1.32.0 CPU",
+      "calls": 36,
+      "cpu_ms": 168.83680555555554,
+      "wall_ms": 169.5006611111138
+    },
+    {
+      "round": 2,
+      "tracker": "AstraF0",
+      "backend": "torch 2.11.0+cpu CPU",
+      "calls": 54,
+      "cpu_ms": 113.13657407407408,
+      "wall_ms": 113.03168518518052
+    },
+    {
+      "round": 2,
+      "tracker": "libastraf0 avx2+fma",
+      "backend": "avx2+fma",
+      "calls": 115,
+      "cpu_ms": 52.44565217391305,
+      "wall_ms": 52.52230869564696
+    },
+    {
+      "round": 3,
+      "tracker": "libastraf0 avx2+fma",
+      "backend": "avx2+fma",
+      "calls": 112,
+      "cpu_ms": 53.292410714285715,
+      "wall_ms": 53.65361607143119
+    },
+    {
+      "round": 3,
+      "tracker": "HSPE-Fast",
+      "backend": "onnxruntime 1.32.0 CPU",
+      "calls": 34,
+      "cpu_ms": 176.47058823529412,
+      "wall_ms": 177.65952941178566
+    },
+    {
+      "round": 3,
+      "tracker": "AstraF0",
+      "backend": "torch 2.11.0+cpu CPU",
+      "calls": 53,
+      "cpu_ms": 111.73349056603773,
+      "wall_ms": 114.25944905660697
+    },
+    {
+      "round": 3,
+      "tracker": "libastraf0 sse2",
+      "backend": "sse2",
+      "calls": 39,
+      "cpu_ms": 152.64423076923077,
+      "wall_ms": 153.91304102563598
+    },
+    {
+      "round": 3,
+      "tracker": "libastraf0 avx",
+      "backend": "avx",
+      "calls": 80,
+      "cpu_ms": 74.609375,
+      "wall_ms": 75.14744625000276
+    },
+    {
+      "round": 3,
+      "tracker": "HSPE",
+      "backend": "onnxruntime 1.32.0 CPU",
+      "calls": 11,
+      "cpu_ms": 565.3409090909091,
+      "wall_ms": 572.9598727273035
+    },
+    {
+      "round": 4,
+      "tracker": "libastraf0 sse2",
+      "backend": "sse2",
+      "calls": 40,
+      "cpu_ms": 150.0,
+      "wall_ms": 150.27615750000223
+    },
+    {
+      "round": 4,
+      "tracker": "libastraf0 avx",
+      "backend": "avx",
+      "calls": 80,
+      "cpu_ms": 74.4140625,
+      "wall_ms": 75.1862625000058
+    },
+    {
+      "round": 4,
+      "tracker": "HSPE-Fast",
+      "backend": "onnxruntime 1.32.0 CPU",
+      "calls": 32,
+      "cpu_ms": 188.4765625,
+      "wall_ms": 189.60002187498048
+    },
+    {
+      "round": 4,
+      "tracker": "HSPE",
+      "backend": "onnxruntime 1.32.0 CPU",
+      "calls": 11,
+      "cpu_ms": 566.7613636363636,
+      "wall_ms": 569.6636818181353
+    },
+    {
+      "round": 4,
+      "tracker": "libastraf0 avx2+fma",
+      "backend": "avx2+fma",
+      "calls": 113,
+      "cpu_ms": 52.959070796460175,
+      "wall_ms": 53.31748761062173
+    },
+    {
+      "round": 4,
+      "tracker": "AstraF0",
+      "backend": "torch 2.11.0+cpu CPU",
+      "calls": 53,
+      "cpu_ms": 112.9127358490566,
+      "wall_ms": 114.71079811321341
+    },
+    {
+      "round": 5,
+      "tracker": "libastraf0 sse2",
+      "backend": "sse2",
+      "calls": 39,
+      "cpu_ms": 152.64423076923077,
+      "wall_ms": 153.9038358974395
+    },
+    {
+      "round": 5,
+      "tracker": "libastraf0 avx",
+      "backend": "avx",
+      "calls": 80,
+      "cpu_ms": 75.0,
+      "wall_ms": 75.39725374999762
+    },
+    {
+      "round": 5,
+      "tracker": "libastraf0 avx2+fma",
+      "backend": "avx2+fma",
+      "calls": 101,
+      "cpu_ms": 55.538366336633665,
+      "wall_ms": 59.83411782176743
+    },
+    {
+      "round": 5,
+      "tracker": "AstraF0",
+      "backend": "torch 2.11.0+cpu CPU",
+      "calls": 54,
+      "cpu_ms": 111.40046296296296,
+      "wall_ms": 112.6575777777732
+    },
+    {
+      "round": 5,
+      "tracker": "HSPE",
+      "backend": "onnxruntime 1.32.0 CPU",
+      "calls": 11,
+      "cpu_ms": 561.0795454545455,
+      "wall_ms": 562.048545454507
+    },
+    {
+      "round": 5,
+      "tracker": "HSPE-Fast",
+      "backend": "onnxruntime 1.32.0 CPU",
+      "calls": 32,
+      "cpu_ms": 185.546875,
+      "wall_ms": 189.39647187499986
+    }
+  ]
+}

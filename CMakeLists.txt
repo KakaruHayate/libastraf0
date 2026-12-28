@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
-project(libastraf0 VERSION 0.1.1 LANGUAGES CXX)
+project(libastraf0 VERSION 0.1.2 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 option(BUILD_SHARED_LIBS "Build the shared library" ON)
+option(ASTRAF0_AVX "Include runtime-dispatched AVX kernels on x86-64" ON)
 option(ASTRAF0_AVX2 "Include runtime-dispatched AVX2 and FMA kernels on x86-64" ON)
 option(ASTRAF0_CLI "Build the raw Mel to CSV example" ON)
 option(ASTRAF0_BENCHMARK "Build the CPU benchmark" ON)
@@ -20,15 +21,27 @@ if(BUILD_SHARED_LIBS)
     target_compile_definitions(astraf0 PRIVATE ASTRAF0_BUILD PUBLIC ASTRAF0_SHARED)
 endif()
 
-if(ASTRAF0_AVX2 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|X86_64)$"
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|X86_64)$"
    AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_OSX_ARCHITECTURES MATCHES "arm64"
    AND NOT CMAKE_GENERATOR_PLATFORM MATCHES "ARM" AND (MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"))
-    target_sources(astraf0 PRIVATE src/avx2.cpp)
-    target_compile_definitions(astraf0 PRIVATE ASTRAF0_AVX2)
-    if(MSVC)
-        set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-    else()
-        set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+    # Never raise the ISA of the dispatcher or the baseline kernels.
+    if(ASTRAF0_AVX)
+        target_sources(astraf0 PRIVATE src/avx.cpp)
+        target_compile_definitions(astraf0 PRIVATE ASTRAF0_AVX)
+        if(MSVC)
+            set_source_files_properties(src/avx.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX")
+        else()
+            set_source_files_properties(src/avx.cpp PROPERTIES COMPILE_OPTIONS "-mavx;-mno-avx2;-mno-fma")
+        endif()
+    endif()
+    if(ASTRAF0_AVX2)
+        target_sources(astraf0 PRIVATE src/avx2.cpp)
+        target_compile_definitions(astraf0 PRIVATE ASTRAF0_AVX2)
+        if(MSVC)
+            set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+        else()
+            set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+        endif()
     endif()
 endif()
 
@@ -62,6 +75,8 @@ install(FILES models/astraf0.onnx models/astraf0-q8.onnx models/LICENSE
 install(FILES LICENSE README.md README.zh-CN.md DESTINATION ${CMAKE_INSTALL_DATADIR}/astraf0)
 install(FILES docs/build.md docs/build.zh-CN.md docs/integration.md docs/integration.zh-CN.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/astraf0/docs)
+
+install(DIRECTORY docs/benchmarks/v0.1.2 DESTINATION ${CMAKE_INSTALL_DATADIR}/astraf0/docs/benchmarks)
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     include(CTest)
